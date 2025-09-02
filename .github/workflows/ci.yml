@@ -1,0 +1,80 @@
+name: CI (Lint-Test-Sonar-k6)
+
+on:
+  push:
+    branches: [ "**" ]
+  pull_request:
+
+jobs:
+  lint:
+    name: ESLint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run lint
+
+  test:
+    name: Jest (Coverage)
+    runs-on: ubuntu-latest
+    needs: [lint]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run test:ci
+      - name: Upload coverage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage
+
+  sonar:
+    name: SonarQube Scan
+    runs-on: ubuntu-latest
+    needs: [test]
+    env:
+      SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+      - run: npm ci
+      - run: npm run test:ci
+      # Jalankan sonar-scanner via Docker (tanpa install tambahan)
+      - name: SonarQube Scanner (Docker)
+        run: |
+          docker run --rm \
+            -e SONAR_HOST_URL="${SONAR_HOST_URL}" \
+            -e SONAR_LOGIN="${SONAR_TOKEN}" \
+            -v "$PWD":/usr/src \
+            sonarsource/sonar-scanner-cli \
+            -Dsonar.projectKey=notes-app-express \
+            -Dsonar.sources=src \
+            -Dsonar.tests=tests \
+            -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
+
+  k6:
+    name: k6 Smoke (opsional)
+    runs-on: ubuntu-latest
+    needs: [test]
+    if: ${{ github.ref == 'refs/heads/main' }}  # contoh: hanya di main
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run k6 via Docker
+        run: |
+          docker run --rm -i \
+            -e BASE_URL="http://host.docker.internal:3000" \
+            -v "$PWD":/scripts \
+            grafana/k6 run /scripts/loadtest/script.js
+        # Catatan: untuk test endpoint publik/preview URL, ganti BASE_URL sesuai
